@@ -2,3 +2,4 @@ config/config*
 bin/
 coverage*
 .DS_Store
+meter_readings.csv

@@ -99,7 +99,7 @@ timestamp,value
 ## Installation / Build
 
 Prerequisites:
-- Go 1.24+ (project uses go.mod set to go 1.24)
+- Go 1.26+ (the version set in go.mod)
 - Access to the target Postgres instance (or suitable connection string for testing)
 
 Local build (single platform):

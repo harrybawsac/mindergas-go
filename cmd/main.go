@@ -11,6 +11,7 @@ import (
 
 	"github.com/example/mindergas/internal/csvreader"
 	"github.com/example/mindergas/internal/db"
+	"github.com/example/mindergas/internal/export"
 	"github.com/example/mindergas/internal/httpclient"
 	"github.com/example/mindergas/pkg/models"
 )
@@ -19,9 +20,11 @@ func main() {
 	// Flags
 	var configPath string
 	var dryRun bool
+	var existingPath string
 
 	flag.StringVar(&configPath, "config", "config/example.json", "Path to JSON config file")
 	flag.BoolVar(&dryRun, "dry-run", false, "Build payload but do not POST")
+	flag.StringVar(&existingPath, "existing", "", "Path to a mindergas.nl CSV export; POST every day in the database that is missing from it")
 	flag.Parse()
 
 	logger := log.New(os.Stderr, "mindergas-go: ", log.LstdFlags)
@@ -48,6 +51,9 @@ func main() {
 	if cfg.DbDSN != "" && cfg.CSVPath != "" {
 		logger.Fatal("only one of db_dsn or csv_path can be specified in config")
 	}
+	if existingPath != "" && cfg.DbDSN == "" {
+		logger.Fatal("--existing requires db_dsn in config")
+	}
 	token := cfg.Token
 
 	ctx := context.Background()
@@ -60,7 +66,32 @@ func main() {
 		loc = time.UTC
 	}
 
-	if cfg.DbDSN != "" {
+	if existingPath != "" {
+		// Sync mode: POST every day that is in the DB but not in the export
+		existing, err := export.ReadDays(existingPath)
+		if err != nil {
+			logger.Fatalf("read existing readings: %v", err)
+		}
+
+		conn, err := db.Connect(ctx, cfg.DbDSN)
+		if err != nil {
+			logger.Fatalf("db connect: %v", err)
+		}
+		defer conn.Close(ctx)
+
+		readings, err := db.SelectEarliestPerDay(ctx, conn)
+		if err != nil {
+			logger.Fatalf("select readings from db: %v", err)
+		}
+
+		missing := missingReadings(readings, existing, loc)
+		logger.Printf("%d days in db, %d days in %s, %d missing", len(readings), len(existing), existingPath, len(missing))
+
+		post := func(ctx context.Context, b []byte) error { return client.PostJSON(ctx, b, token) }
+		if err := postMissing(ctx, logger, missing, existingPath, dryRun, 3*time.Second, post); err != nil {
+			logger.Fatalf("sync: %v", err)
+		}
+	} else if cfg.DbDSN != "" {
 		// DB mode: get earliest reading for today and POST once
 		conn, err := db.Connect(ctx, cfg.DbDSN)
 		if err != nil {

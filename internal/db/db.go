@@ -78,3 +78,33 @@ ORDER BY created_at ASC LIMIT 1`
 	}
 	return &r, nil
 }
+
+// SelectEarliestPerDay returns the earliest reading of every calendar day in
+// the Europe/Amsterdam timezone, oldest first.
+func SelectEarliestPerDay(ctx context.Context, c *Conn) ([]Reading, error) {
+	if c == nil || c.pool == nil {
+		return nil, errors.New("no db connection")
+	}
+
+	const q = `SELECT DISTINCT ON ((created_at AT TIME ZONE 'Europe/Amsterdam')::date)
+	created_at, total_gas_m3
+FROM p1.meter_readings
+WHERE total_gas_m3 IS NOT NULL
+ORDER BY (created_at AT TIME ZONE 'Europe/Amsterdam')::date, created_at`
+
+	rows, err := c.pool.Query(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var readings []Reading
+	for rows.Next() {
+		var r Reading
+		if err := rows.Scan(&r.Timestamp, &r.TotalGasM3); err != nil {
+			return nil, err
+		}
+		readings = append(readings, r)
+	}
+	return readings, rows.Err()
+}

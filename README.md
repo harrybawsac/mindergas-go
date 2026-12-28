@@ -25,7 +25,7 @@ This README is intentionally detailed and covers project purpose, configuration,
 ## What this project does
 
 ### Database mode
-- Connects to a Postgres database (schema `p1`, table `external_readings`) and queries for meter readings recorded within the current day in the `Europe/Amsterdam` timezone.
+- Connects to a Postgres database (schema `p1`, table `meter_readings`) and queries for meter readings recorded within the current day in the `Europe/Amsterdam` timezone.
 - Picks the earliest reading (minimum timestamp) for that day.
 - Serializes the reading as JSON and POSTs it once.
 
@@ -33,6 +33,11 @@ This README is intentionally detailed and covers project purpose, configuration,
 - Reads all rows from a CSV file with format `timestamp,value`.
 - Loops over each reading and POSTs them sequentially.
 - Waits 3 seconds between each POST to prevent rate limiting.
+
+### Sync mode
+- Compares the database with a CSV export from mindergas.nl and POSTs only the days missing from the export.
+- Uses the earliest reading of each day, like database mode, with a 3-second delay between requests.
+- Adds each successful upload to the export file, so running it again only retries what is still missing.
 
 ### Payload format
 Both modes send JSON with this shape:
@@ -51,7 +56,7 @@ Both modes send JSON with this shape:
 2. Build the binary:
 
 ```bash
-go build -o bin/mindergas ./cmd/main.go
+go build -o bin/mindergas ./cmd
 ```
 
 3. Run the CLI (dry-run to see payload without sending):
@@ -100,7 +105,7 @@ Prerequisites:
 Local build (single platform):
 
 ```bash
-go build -o bin/mindergas ./cmd/main.go
+go build -o bin/mindergas ./cmd
 ```
 
 Cross-platform builds are automated in `build-all.sh` which produces multiple platform-targeted binaries under `bin/`.
@@ -118,7 +123,7 @@ The CLI reads a JSON config file (path via `--config`, default `config/example.j
 }
 ```
 
-- `db_dsn`: Postgres DSN used to open a `pgxpool` connection. The `db` package expects the `p1` schema and a table named `external_readings` with columns `created_at` (timestamptz) and `value`.
+- `db_dsn`: Postgres DSN used to open a `pgxpool` connection. The `db` package expects the `p1` schema and a table named `meter_readings` with columns `created_at` (timestamptz) and `total_gas_m3`.
 
 ### CSV configuration
 
@@ -152,6 +157,7 @@ You can set a custom config path using `--config` flag.
 CLI flags (implemented in `cmd/main.go`):
 
 - `--config` (default `config/example.json`) — path to JSON config.
+- `--existing` — path to a mindergas.nl CSV export; enables sync mode.
 - `--dry-run` — when set, build and print the JSON payload(s) to stdout but do not POST.
 
 ### Database mode examples
@@ -163,6 +169,20 @@ go run ./cmd --config=config/config.json --dry-run
 # send to mindergas.nl
 go run ./cmd --config=config/config.json
 ```
+
+### Sync mode examples
+
+Export your readings from mindergas.nl (header `Datum/tijd;Meterstand`) and use a config with `db_dsn`:
+
+```bash
+# list the missing days without sending or changing anything
+go run ./cmd --config=config/config.json --existing=meter_readings.csv --dry-run
+
+# upload the missing days
+go run ./cmd --config=config/config.json --existing=meter_readings.csv
+```
+
+Readings added to mindergas.nl by other means, including database mode, are not in the file. Download a fresh export first in that case.
 
 ### CSV mode examples
 
@@ -203,6 +223,7 @@ In CSV mode, the tool will:
 - `cmd/main.go` — CLI entry point.
 - `internal/db/` — DB connection and query helpers.
 - `internal/csvreader/` — CSV file reader for meter readings.
+- `internal/export/` — reads and extends the mindergas.nl CSV export.
 - `internal/httpclient/` — HTTP client wrapper used to POST JSON with retries.
 - `pkg/models/` — data models (MeterReading struct).
 - `config/` — example config templates and sample CSV.
@@ -211,7 +232,7 @@ In CSV mode, the tool will:
 ## Key implementation details
 
 - Timezone: the code uses `Europe/Amsterdam` when computing the day's boundaries. If `time.LoadLocation` fails it falls back to UTC.
-- DB access: uses `github.com/jackc/pgx/v5/pgxpool` for connection pooling. `SelectEarliestToday` expects the schema/table `p1.external_readings`.
+- DB access: uses `github.com/jackc/pgx/v5/pgxpool` for connection pooling. `SelectEarliestToday` expects the schema/table `p1.meter_readings`.
 - CSV parsing: uses Go's `encoding/csv` package. Supports multiple timestamp formats (RFC3339, `YYYY-MM-DDTHH:MM:SS`, `YYYY-MM-DD HH:MM:SS`).
 - Rate limiting: CSV mode waits 3 seconds between POSTs to avoid hitting mindergas.nl rate limits.
 - HTTP client: uses `github.com/hashicorp/go-retryablehttp` for a retrying client. The `PostJSON` method builds a real `*http.Request` and sets headers on it so they are present on the outgoing request.

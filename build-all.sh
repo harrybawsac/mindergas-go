@@ -22,6 +22,6 @@ do
   IFS="/" read -r GOOS GOARCH <<< "$PLATFORM"
   OUTPUT="bin/${APP_NAME}-${GOOS}-${GOARCH}"
   if [ "$GOOS" == "windows" ]; then OUTPUT+='.exe'; fi
-  env GOOS=$GOOS GOARCH=$GOARCH go build -o "$OUTPUT" ./cmd/main.go
+  env GOOS=$GOOS GOARCH=$GOARCH go build -o "$OUTPUT" ./cmd
   echo "Built $OUTPUT"
 done

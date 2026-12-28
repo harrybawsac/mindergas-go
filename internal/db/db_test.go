@@ -85,3 +85,11 @@ func TestReading_Struct(t *testing.T) {
 		t.Error("Timestamp should not be zero")
 	}
 }
+
+func TestSelectEarliestPerDay_NoConn(t *testing.T) {
+	for _, c := range []*Conn{nil, {pool: nil}} {
+		if _, err := SelectEarliestPerDay(context.Background(), c); err == nil {
+			t.Error("expected error without a connection, got nil")
+		}
+	}
+}
